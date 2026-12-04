@@ -28,13 +28,20 @@ def build_admin_menu_kb() -> InlineKeyboardMarkup:
             callback_data="admin:yookassa",
             style="success",
         ),
-        InlineKeyboardButton(text="🕒 Ручные заказы", callback_data="admin:manual_orders"),
+        InlineKeyboardButton(
+            text="⚡ API Fragment",
+            callback_data="admin:fragment",
+            style="success",
+        ),
     )
     builder.row(
+        InlineKeyboardButton(text="🕒 Ручные заказы", callback_data="admin:manual_orders"),
         InlineKeyboardButton(text="📊 Статистика", callback_data="admin:stats"),
-        InlineKeyboardButton(text="📣 Рассылка", callback_data="admin:broadcast"),
     )
-    builder.row(InlineKeyboardButton(text="🏠 В меню магазина", callback_data="main_menu"))
+    builder.row(
+        InlineKeyboardButton(text="📣 Рассылка", callback_data="admin:broadcast"),
+        InlineKeyboardButton(text="🏠 В меню магазина", callback_data="main_menu"),
+    )
     return builder.as_markup()
 
 
@@ -64,6 +71,33 @@ def build_sponsors_manage_kb(channels: list[SponsorChannel]) -> InlineKeyboardMa
     return builder.as_markup()
 
 
+def build_fragment_admin_kb(wallet_version: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔑 Ввести Hash, Cookies и Mnemonic",
+            callback_data="admin:frag_set_keys",
+            style="primary",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔐 Задать TON API Key", callback_data="admin:frag_set_apikey"),
+        InlineKeyboardButton(
+            text=f"⚙️ Кошелёк: {wallet_version}",
+            callback_data="admin:frag_toggle_wallet",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🧪 Проверить Fragment",
+            callback_data="admin:frag_test",
+            style="success",
+        )
+    )
+    builder.row(InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin:menu"))
+    return builder.as_markup()
+
+
 def build_catalog_admin_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -82,6 +116,33 @@ def build_catalog_admin_kb() -> InlineKeyboardMarkup:
         InlineKeyboardButton(
             text="⚙️ Курс Stars и лимиты",
             callback_data="admin:prices",
+            style="success",
+        )
+    )
+    builder.row(InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin:menu"))
+    return builder.as_markup()
+
+
+def build_fragment_admin_kb(wallet_version: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔑 Ввести Hash, Cookies и Mnemonic",
+            callback_data="admin:frag_set_keys",
+            style="primary",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔐 Задать TON API Key", callback_data="admin:frag_set_apikey"),
+        InlineKeyboardButton(
+            text=f"⚙️ Кошелёк: {wallet_version}",
+            callback_data="admin:frag_toggle_wallet",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🧪 Проверить Fragment",
+            callback_data="admin:frag_test",
             style="success",
         )
     )
@@ -173,6 +234,33 @@ def build_yookassa_admin_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
+def build_fragment_admin_kb(wallet_version: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔑 Ввести Hash, Cookies и Mnemonic",
+            callback_data="admin:frag_set_keys",
+            style="primary",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔐 Задать TON API Key", callback_data="admin:frag_set_apikey"),
+        InlineKeyboardButton(
+            text=f"⚙️ Кошелёк: {wallet_version}",
+            callback_data="admin:frag_toggle_wallet",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🧪 Проверить Fragment",
+            callback_data="admin:frag_test",
+            style="success",
+        )
+    )
+    builder.row(InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin:menu"))
+    return builder.as_markup()
+
+
 def build_broadcast_confirm_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -192,5 +280,32 @@ def build_broadcast_confirm_kb() -> InlineKeyboardMarkup:
 
 def build_back_admin_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin:menu"))
+    return builder.as_markup()
+
+
+def build_fragment_admin_kb(wallet_version: str) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(
+            text="🔑 Ввести Hash, Cookies и Mnemonic",
+            callback_data="admin:frag_set_keys",
+            style="primary",
+        )
+    )
+    builder.row(
+        InlineKeyboardButton(text="🔐 Задать TON API Key", callback_data="admin:frag_set_apikey"),
+        InlineKeyboardButton(
+            text=f"⚙️ Кошелёк: {wallet_version}",
+            callback_data="admin:frag_toggle_wallet",
+        ),
+    )
+    builder.row(
+        InlineKeyboardButton(
+            text="🧪 Проверить Fragment",
+            callback_data="admin:frag_test",
+            style="success",
+        )
+    )
     builder.row(InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin:menu"))
     return builder.as_markup()

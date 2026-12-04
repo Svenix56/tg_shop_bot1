@@ -88,12 +88,18 @@ async def main() -> None:
         order_repo=order_repo,
         bot=bot,
     )
+    fragment_hash = await settings_repo.get("fragment_hash") or settings.fragment_hash
+    fragment_cookies = await settings_repo.get("fragment_cookies") or settings.fragment_cookies
+    ton_mnemonic = await settings_repo.get("ton_mnemonic") or settings.ton_mnemonic
+    ton_api_key = await settings_repo.get("ton_api_key") or settings.ton_api_key
+    ton_wallet_version = await settings_repo.get("ton_wallet_version") or settings.ton_wallet_version
+
     fragment_client = FragmentClient(
-        fragment_hash=settings.fragment_hash,
-        fragment_cookies=settings.fragment_cookies,
-        ton_mnemonic=settings.ton_mnemonic,
-        ton_api_key=settings.ton_api_key,
-        wallet_version=settings.ton_wallet_version,
+        fragment_hash=fragment_hash,
+        fragment_cookies=fragment_cookies,
+        ton_mnemonic=ton_mnemonic,
+        ton_api_key=ton_api_key,
+        wallet_version=ton_wallet_version,
     )
     order_service = OrderService(
         order_repo=order_repo,
@@ -132,6 +138,7 @@ async def main() -> None:
         "package_repo": package_repo,
         "sponsor_service": sponsor_service,
         "yookassa_client": yookassa_client,
+        "fragment_client": fragment_client,
         "payment_coordinator": payment_coordinator,
         "order_service": order_service,
     }
