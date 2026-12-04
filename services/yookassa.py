@@ -53,6 +53,40 @@ class YooKassaClient:
         self._default_return_url = default_return_url
         self._transport = transport
 
+    @property
+    def is_configured(self) -> bool:
+        return bool(self._shop_id and self._secret_key)
+
+    @property
+    def shop_id(self) -> str:
+        return self._shop_id
+
+    @property
+    def default_return_url(self) -> str:
+        return self._default_return_url
+
+    def update_credentials(
+        self,
+        shop_id: str,
+        secret_key: str,
+        return_url: str | None = None,
+    ) -> None:
+        """Обновляет реквизиты ЮKassa на лету без перезапуска бота."""
+        self._shop_id = shop_id.strip()
+        self._secret_key = secret_key.strip()
+        if return_url is not None and return_url.strip():
+            self._default_return_url = return_url.strip()
+
+    async def check_connection(self) -> dict[str, Any]:
+        """Проверяет валидность Shop ID и Secret Key запросом GET /v3/me."""
+        if not self.is_configured:
+            raise YooKassaError("ЮKassa не настроена: задайте Shop ID и Secret Key.")
+        async with self._build_client() as client:
+            resp = await client.get("/me")
+        if resp.status_code >= 400:
+            raise YooKassaError(f"Ошибка авторизации ЮKassa ({resp.status_code}): {resp.text}")
+        return resp.json()
+
     def _build_client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
             base_url=self.BASE_URL,

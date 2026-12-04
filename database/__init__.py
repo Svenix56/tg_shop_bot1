@@ -2,8 +2,10 @@
 
 from database.connection import Database
 from database.repositories import (
+    CatalogPackage,
     Order,
     OrderRepo,
+    PackageRepo,
     Payment,
     PaymentRepo,
     SettingsRepo,
@@ -16,9 +18,11 @@ from database.repositories import (
 )
 
 __all__ = [
+    "CatalogPackage",
     "Database",
     "Order",
     "OrderRepo",
+    "PackageRepo",
     "Payment",
     "PaymentRepo",
     "SettingsRepo",

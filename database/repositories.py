@@ -141,6 +141,33 @@ class Payment:
         )
 
 
+@dataclass(frozen=True)
+class CatalogPackage:
+    id: int
+    product_type: str
+    title: str
+    quantity: int
+    price_kopeks: int | None
+    is_active: bool
+    sort_order: int
+
+    @property
+    def price_rub(self) -> float | None:
+        return kopeks_to_rub(self.price_kopeks) if self.price_kopeks is not None else None
+
+    @classmethod
+    def from_row(cls, row: aiosqlite.Row) -> CatalogPackage:
+        return cls(
+            id=row["id"],
+            product_type=row["product_type"],
+            title=row["title"],
+            quantity=row["quantity"],
+            price_kopeks=row["price_kopeks"],
+            is_active=bool(row["is_active"]),
+            sort_order=row["sort_order"],
+        )
+
+
 class UserRepo:
     """Операции с пользователями и балансом."""
 
@@ -539,6 +566,99 @@ class PaymentRepo:
             WHERE id = ? AND status = 'pending';
             """,
             (payment_id,),
+        )
+        await self._conn.commit()
+        return cur.rowcount > 0
+
+
+class PackageRepo:
+    """Управление пакетами Stars и Premium в каталоге."""
+
+    def __init__(self, conn: aiosqlite.Connection) -> None:
+        self._conn = conn
+
+    async def list_packages(
+        self,
+        product_type: str | None = None,
+        only_active: bool = True,
+    ) -> list[CatalogPackage]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if product_type is not None:
+            clauses.append("product_type = ?")
+            params.append(product_type)
+        if only_active:
+            clauses.append("is_active = 1")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"SELECT * FROM catalog_packages {where} ORDER BY sort_order ASC, quantity ASC;"
+        async with self._conn.execute(sql, tuple(params)) as cur:
+            rows = await cur.fetchall()
+        return [CatalogPackage.from_row(r) for r in rows]
+
+    async def get_package(self, package_id: int) -> CatalogPackage | None:
+        async with self._conn.execute(
+            "SELECT * FROM catalog_packages WHERE id = ?;",
+            (package_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        return CatalogPackage.from_row(row) if row else None
+
+    async def get_by_type_and_qty(self, product_type: str, quantity: int) -> CatalogPackage | None:
+        async with self._conn.execute(
+            "SELECT * FROM catalog_packages WHERE product_type = ? AND quantity = ?;",
+            (product_type, quantity),
+        ) as cur:
+            row = await cur.fetchone()
+        return CatalogPackage.from_row(row) if row else None
+
+    async def upsert_package(
+        self,
+        product_type: str,
+        title: str,
+        quantity: int,
+        price_kopeks: int | None,
+        sort_order: int = 100,
+    ) -> CatalogPackage:
+        await self._conn.execute(
+            """
+            INSERT INTO catalog_packages (product_type, title, quantity, price_kopeks, is_active, sort_order)
+            VALUES (?, ?, ?, ?, 1, ?)
+            ON CONFLICT(product_type, quantity) DO UPDATE SET
+                title = excluded.title,
+                price_kopeks = excluded.price_kopeks,
+                is_active = 1;
+            """,
+            (product_type, title.strip(), quantity, price_kopeks, sort_order),
+        )
+        await self._conn.commit()
+        pkg = await self.get_by_type_and_qty(product_type, quantity)
+        assert pkg is not None
+        return pkg
+
+    async def update_price(self, package_id: int, price_kopeks: int | None) -> CatalogPackage | None:
+        await self._conn.execute(
+            "UPDATE catalog_packages SET price_kopeks = ? WHERE id = ?;",
+            (price_kopeks, package_id),
+        )
+        await self._conn.commit()
+        return await self.get_package(package_id)
+
+    async def toggle_package(self, package_id: int) -> CatalogPackage | None:
+        await self._conn.execute(
+            """
+            UPDATE catalog_packages
+            SET is_active = CASE WHEN is_active = 1 THEN 0 ELSE 1 END
+            WHERE id = ?;
+            """,
+            (package_id,),
+        )
+        await self._conn.commit()
+        return await self.get_package(package_id)
+
+    async def delete_package(self, package_id: int) -> bool:
+        cur = await self._conn.execute(
+            "DELETE FROM catalog_packages WHERE id = ?;",
+            (package_id,),
         )
         await self._conn.commit()
         return cur.rowcount > 0
