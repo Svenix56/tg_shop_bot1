@@ -24,6 +24,7 @@ from keyboards.admin_kb import (
     build_back_admin_kb,
     build_broadcast_confirm_kb,
     build_catalog_admin_kb,
+    build_fragment_admin_kb,
     build_package_detail_kb,
     build_packages_list_kb,
     build_prices_kb,
@@ -32,6 +33,7 @@ from keyboards.admin_kb import (
 )
 from services.admin_actions import complete_manual_order, refund_manual_order, run_broadcast
 from services.env_sync import update_env_file
+from services.fragment import FragmentClient
 from services.orders import build_manual_order_admin_kb, format_order_title
 from services.yookassa import YooKassaClient, YooKassaError
 
@@ -61,6 +63,10 @@ class AdminStates(StatesGroup):
     yk_shop_id = State()
     yk_secret_key = State()
     yk_return_url = State()
+    frag_hash = State()
+    frag_cookies = State()
+    frag_mnemonic = State()
+    frag_ton_api_key = State()
     broadcast_text = State()
     broadcast_confirm = State()
 
@@ -96,6 +102,24 @@ async def _yookassa_status_text(
         f"Secret Key: <code>{_mask_secret(secret_db)}</code>\n"
         f"Return URL: <code>{yookassa_client.default_return_url}</code>\n\n"
         "После сохранения ключи сразу применяются в работе и записываются в <code>.env</code>."
+    )
+
+
+def _fragment_status_text(fragment_client: FragmentClient) -> str:
+    status = "✅ Настроен (автовыдача активна)" if fragment_client.is_configured else "⛔ Не настроен (работает ручная выдача)"
+    cookies_state = "✅ заданы" if fragment_client.has_cookies else "не заданы"
+    words = fragment_client.mnemonic_words_count
+    mnemonic_state = f"✅ задана ({words} слов)" if words else "не задана"
+    api_key_state = "✅ задан" if fragment_client.has_ton_api_key else "не задан (Toncenter public)"
+    return (
+        "⚡ <b>Настройки API Fragment + TON</b>\n\n"
+        f"<blockquote>Статус: <b>{status}</b>\n"
+        f"Fragment Hash: <code>{_mask_secret(fragment_client.fragment_hash)}</code>\n"
+        f"Fragment Cookies: <b>{cookies_state}</b>\n"
+        f"TON Mnemonic: <b>{mnemonic_state}</b>\n"
+        f"TON API Key: <b>{api_key_state}</b>\n"
+        f"Версия кошелька: <code>{fragment_client.wallet_version}</code></blockquote>\n\n"
+        "Все секретные сообщения автоматически удаляются из чата, сохраняются в БД и <code>.env</code>."
     )
 
 
@@ -662,6 +686,200 @@ async def cb_admin_yk_test(
     methods = ", ".join(info.get("payment_methods", [])) or "уточняйте в ЛК"
     await callback.answer(
         f"✅ Подключение успешно!\nShop: {account_id}\nСтатус: {status}\nМетоды: {methods}",
+        show_alert=True,
+    )
+
+
+# --- API Fragment + TON ---
+
+
+@router.callback_query(F.data == "admin:fragment")
+async def cb_admin_fragment(
+    callback: CallbackQuery,
+    fragment_client: FragmentClient,
+) -> None:
+    if callback.message:
+        await callback.message.edit_text(
+            _fragment_status_text(fragment_client),
+            reply_markup=build_fragment_admin_kb(fragment_client.wallet_version),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "admin:frag_set_keys")
+async def cb_admin_frag_set_keys(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(AdminStates.frag_hash)
+    if callback.message:
+        await callback.message.edit_text(
+            "🔑 <b>Настройка Fragment + TON (шаг 1/3)</b>\n\n"
+            "Отправьте <code>FRAGMENT_HASH</code> (значение параметра <code>hash=...</code> "
+            "из запроса <code>fragment.com/api?hash=...</code> в DevTools браузера):",
+            reply_markup=build_back_admin_kb(),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.message(AdminStates.frag_hash)
+async def msg_admin_frag_hash(message: Message, state: FSMContext) -> None:
+    frag_hash = (message.text or "").strip()
+    if not frag_hash:
+        await message.answer("Hash не должен быть пустым.")
+        return
+    await state.update_data(frag_hash=frag_hash)
+    await state.set_state(AdminStates.frag_cookies)
+    await message.answer(
+        "Шаг 2/3: Отправьте строку <code>Cookie</code> с сайта fragment.com "
+        "(сообщение будет сразу удалено из чата):",
+        parse_mode="HTML",
+    )
+
+
+@router.message(AdminStates.frag_cookies)
+async def msg_admin_frag_cookies(message: Message, state: FSMContext) -> None:
+    cookies = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    if not cookies:
+        await message.answer("Cookies не должны быть пустыми.")
+        return
+    await state.update_data(frag_cookies=cookies)
+    await state.set_state(AdminStates.frag_mnemonic)
+    await message.answer(
+        "Шаг 3/3: Отправьте seed-фразу TON-кошелька (24 или 12 слов через пробел). "
+        "Сообщение с фразой будет сразу удалено из чата:",
+    )
+
+
+@router.message(AdminStates.frag_mnemonic)
+async def msg_admin_frag_mnemonic(
+    message: Message,
+    state: FSMContext,
+    fragment_client: FragmentClient,
+    settings_repo: SettingsRepo,
+    env_path: Path,
+) -> None:
+    mnemonic = " ".join((message.text or "").strip().split())
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    words = len(mnemonic.split()) if mnemonic else 0
+    if words not in (12, 24):
+        await message.answer(
+            f"Получено слов: {words}. Отправьте корректную seed-фразу из 24 или 12 слов."
+        )
+        return
+
+    data = await state.get_data()
+    frag_hash = str(data["frag_hash"])
+    frag_cookies = str(data["frag_cookies"])
+    await state.clear()
+
+    await settings_repo.set("fragment_hash", frag_hash)
+    await settings_repo.set("fragment_cookies", frag_cookies)
+    await settings_repo.set("ton_mnemonic", mnemonic)
+
+    fragment_client.update_credentials(
+        fragment_hash=frag_hash,
+        fragment_cookies=frag_cookies,
+        ton_mnemonic=mnemonic,
+    )
+    update_env_file(
+        env_path,
+        {
+            "FRAGMENT_HASH": frag_hash,
+            "FRAGMENT_COOKIES": frag_cookies,
+            "TON_MNEMONIC": mnemonic,
+        },
+    )
+
+    await message.answer(
+        f"✅ Настройки Fragment + TON сохранены в БД и <code>.env</code>!\n\n"
+        f"{_fragment_status_text(fragment_client)}",
+        reply_markup=build_fragment_admin_kb(fragment_client.wallet_version),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == "admin:frag_toggle_wallet")
+async def cb_admin_frag_toggle_wallet(
+    callback: CallbackQuery,
+    fragment_client: FragmentClient,
+    settings_repo: SettingsRepo,
+    env_path: Path,
+) -> None:
+    new_ver = "v5r1" if fragment_client.wallet_version == "v4r2" else "v4r2"
+    await settings_repo.set("ton_wallet_version", new_ver)
+    fragment_client.update_credentials(wallet_version=new_ver)
+    update_env_file(env_path, {"TON_WALLET_VERSION": new_ver})
+
+    if callback.message:
+        await callback.message.edit_text(
+            _fragment_status_text(fragment_client),
+            reply_markup=build_fragment_admin_kb(fragment_client.wallet_version),
+            parse_mode="HTML",
+        )
+    await callback.answer(f"Версия кошелька: {new_ver}")
+
+
+@router.callback_query(F.data == "admin:frag_set_apikey")
+async def cb_admin_frag_set_apikey(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(AdminStates.frag_ton_api_key)
+    if callback.message:
+        await callback.message.edit_text(
+            "🔐 Отправьте <code>TON_API_KEY</code> (с tonconsole.com) или <code>-</code> для сброса "
+            "(сообщение будет удалено):",
+            reply_markup=build_back_admin_kb(),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.message(AdminStates.frag_ton_api_key)
+async def msg_admin_frag_apikey(
+    message: Message,
+    state: FSMContext,
+    fragment_client: FragmentClient,
+    settings_repo: SettingsRepo,
+    env_path: Path,
+) -> None:
+    raw = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        pass
+    api_key = "" if raw == "-" else raw
+    await state.clear()
+
+    await settings_repo.set("ton_api_key", api_key)
+    fragment_client.update_credentials(ton_api_key=api_key)
+    update_env_file(env_path, {"TON_API_KEY": api_key})
+
+    await message.answer(
+        f"✅ TON API Key обновлён!\n\n{_fragment_status_text(fragment_client)}",
+        reply_markup=build_fragment_admin_kb(fragment_client.wallet_version),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == "admin:frag_test")
+async def cb_admin_frag_test(
+    callback: CallbackQuery,
+    fragment_client: FragmentClient,
+) -> None:
+    try:
+        info = await fragment_client.check_connection()
+    except Exception as exc:
+        await callback.answer(f"❌ Ошибка: {exc}", show_alert=True)
+        return
+    await callback.answer(
+        f"✅ Fragment отвечает!\n"
+        f"Кошелёк: {info['wallet_version']} ({info['words']} слов)\n"
+        f"Тест получателя пройден.",
         show_alert=True,
     )
 

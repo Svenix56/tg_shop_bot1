@@ -43,6 +43,75 @@ class FragmentClient:
     def is_configured(self) -> bool:
         return bool(self._hash and self._cookies and self._mnemonic)
 
+    @property
+    def fragment_hash(self) -> str:
+        return self._hash
+
+    @property
+    def has_cookies(self) -> bool:
+        return bool(self._cookies)
+
+    @property
+    def mnemonic_words_count(self) -> int:
+        return len(self._mnemonic.split()) if self._mnemonic else 0
+
+    @property
+    def has_ton_api_key(self) -> bool:
+        return bool(self._ton_api_key)
+
+    @property
+    def wallet_version(self) -> str:
+        return self._wallet_version
+
+    def update_credentials(
+        self,
+        fragment_hash: str | None = None,
+        fragment_cookies: str | None = None,
+        ton_mnemonic: str | None = None,
+        ton_api_key: str | None = None,
+        wallet_version: str | None = None,
+    ) -> None:
+        """Обновляет настройки Fragment/TON на лету без перезапуска бота."""
+        if fragment_hash is not None:
+            self._hash = fragment_hash.strip()
+        if fragment_cookies is not None:
+            self._cookies = fragment_cookies.strip()
+        if ton_mnemonic is not None:
+            self._mnemonic = " ".join(ton_mnemonic.strip().split())
+        if ton_api_key is not None:
+            self._ton_api_key = ton_api_key.strip()
+        if wallet_version is not None and wallet_version.strip().lower() in ("v4r2", "v5r1"):
+            self._wallet_version = wallet_version.strip().lower()
+
+    async def check_connection(self, test_username: str = "durov") -> dict[str, str]:
+        """Проверяет валидность Hash/Cookies запросом к Fragment и формат seed-фразы."""
+        if not self.is_configured:
+            raise RuntimeError(
+                "Fragment не настроен: задайте Hash, Cookies и TON Mnemonic."
+            )
+        words_count = self.mnemonic_words_count
+        if words_count not in (12, 24):
+            raise RuntimeError(
+                f"Неверная длина TON Mnemonic ({words_count} слов). Ожидается 24 или 12 слов."
+            )
+        search = await self._post_fragment(
+            {
+                "method": "searchStarsRecipient",
+                "query": test_username.lstrip("@"),
+                "quantity": "50",
+            }
+        )
+        recipient = (search.get("found") or {}).get("recipient")
+        if not recipient:
+            raise RuntimeError(
+                "Fragment API ответил без получателя — проверьте актуальность Cookies и Hash."
+            )
+        return {
+            "recipient": str(recipient),
+            "wallet_version": self._wallet_version,
+            "words": str(words_count),
+        }
+
     def _headers(self) -> dict[str, str]:
         return {
             "Cookie": self._cookies,
