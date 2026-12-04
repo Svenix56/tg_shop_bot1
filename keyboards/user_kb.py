@@ -5,7 +5,7 @@ from __future__ import annotations
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
-from database.repositories import SponsorChannel
+from database.repositories import CatalogPackage, SponsorChannel
 
 
 def build_sponsor_keyboard(channels: list[SponsorChannel]) -> InlineKeyboardMarkup:
@@ -104,16 +104,14 @@ def build_profile_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def build_stars_packages_kb(price_per_star: float) -> InlineKeyboardMarkup:
+def build_stars_packages_kb(packages: list[tuple[CatalogPackage, float]]) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    packages = [50, 100, 250, 500, 1000]
     row_buttons = []
-    for qty in packages:
-        rub = round(qty * price_per_star, 2)
+    for pkg, rub in packages:
         row_buttons.append(
             InlineKeyboardButton(
-                text=f"{qty} ⭐ ({rub:.0f} ₽)",
-                callback_data=f"stars:qty:{qty}",
+                text=f"{pkg.title} ({rub:.0f} ₽)",
+                callback_data=f"stars:qty:{pkg.quantity}",
             )
         )
         if len(row_buttons) == 2:
@@ -126,14 +124,13 @@ def build_stars_packages_kb(price_per_star: float) -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def build_premium_packages_kb(prices: dict[int, float]) -> InlineKeyboardMarkup:
+def build_premium_packages_kb(packages: list[tuple[CatalogPackage, float]]) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    for months in (3, 6, 12):
-        price = prices[months]
+    for pkg, price in packages:
         builder.row(
             InlineKeyboardButton(
-                text=f"👑 {months} мес. — {price:.2f} ₽",
-                callback_data=f"premium:months:{months}",
+                text=f"👑 {pkg.title} — {price:.2f} ₽",
+                callback_data=f"premium:months:{pkg.quantity}",
             )
         )
     builder.row(InlineKeyboardButton(text="🏠 В главное меню", callback_data="main_menu"))

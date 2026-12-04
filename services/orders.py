@@ -8,8 +8,10 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from database.repositories import (
+    CatalogPackage,
     Order,
     OrderRepo,
+    PackageRepo,
     Payment,
     SettingsRepo,
     UserRepo,
@@ -60,6 +62,7 @@ class OrderService:
         payment_coordinator: PaymentCoordinator,
         admin_ids: tuple[int, ...],
         bot: Bot | None = None,
+        package_repo: PackageRepo | None = None,
     ) -> None:
         self._orders = order_repo
         self._users = user_repo
@@ -68,6 +71,7 @@ class OrderService:
         self._payments = payment_coordinator
         self._admin_ids = admin_ids
         self._bot = bot
+        self._packages = package_repo
 
     async def get_stars_limits(self) -> tuple[int, int, float]:
         min_stars = await self._settings.get_int("min_stars", 50)
@@ -75,7 +79,35 @@ class OrderService:
         price_per_star = await self._settings.get_float("star_price_rub", 1.85)
         return min_stars, max_stars, price_per_star
 
+    async def list_active_stars_packages(self) -> list[tuple[CatalogPackage, float]]:
+        if self._packages is None:
+            return []
+        _, _, price_per_star = await self.get_stars_limits()
+        packages = await self._packages.list_packages("stars", only_active=True)
+        result: list[tuple[CatalogPackage, float]] = []
+        for pkg in packages:
+            rub = pkg.price_rub if pkg.price_rub is not None else round(pkg.quantity * price_per_star, 2)
+            result.append((pkg, rub))
+        return result
+
+    async def list_active_premium_packages(self) -> list[tuple[CatalogPackage, float]]:
+        if self._packages is None:
+            return []
+        packages = await self._packages.list_packages("premium", only_active=True)
+        result: list[tuple[CatalogPackage, float]] = []
+        for pkg in packages:
+            if pkg.price_rub is not None:
+                rub = pkg.price_rub
+            else:
+                rub = await self._settings.get_float(f"premium_{pkg.quantity}m_rub", 1290.0)
+            result.append((pkg, rub))
+        return result
+
     async def calculate_stars_price(self, quantity: int) -> float:
+        if self._packages is not None:
+            pkg = await self._packages.get_by_type_and_qty("stars", quantity)
+            if pkg is not None and pkg.is_active and pkg.price_rub is not None:
+                return round(pkg.price_rub, 2)
         min_stars, max_stars, price_per_star = await self.get_stars_limits()
         if quantity < min_stars or quantity > max_stars:
             raise InvalidOrderParamsError(
@@ -84,6 +116,10 @@ class OrderService:
         return round(quantity * price_per_star, 2)
 
     async def get_premium_prices(self) -> dict[int, float]:
+        if self._packages is not None:
+            active = await self.list_active_premium_packages()
+            if active:
+                return {pkg.quantity: rub for pkg, rub in active}
         return {
             3: await self._settings.get_float("premium_3m_rub", 1290.0),
             6: await self._settings.get_float("premium_6m_rub", 1890.0),
@@ -93,7 +129,7 @@ class OrderService:
     async def calculate_premium_price(self, months: int) -> float:
         prices = await self.get_premium_prices()
         if months not in prices:
-            raise InvalidOrderParamsError("Доступны только тарифы на 3, 6 или 12 месяцев.")
+            raise InvalidOrderParamsError("Выбранный тариф Telegram Premium недоступен.")
         return round(prices[months], 2)
 
     async def calculate_price(self, product_type: str, quantity: int) -> float:

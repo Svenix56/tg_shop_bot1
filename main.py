@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -14,6 +15,7 @@ from config import load_settings
 from database import (
     Database,
     OrderRepo,
+    PackageRepo,
     PaymentRepo,
     SettingsRepo,
     SponsorRepo,
@@ -37,7 +39,8 @@ async def _payment_polling_loop(
 ) -> None:
     while True:
         try:
-            await coordinator.poll_pending_payments(ttl_minutes=ttl_minutes)
+            if coordinator.is_ready:
+                await coordinator.poll_pending_payments(ttl_minutes=ttl_minutes)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -66,12 +69,18 @@ async def main() -> None:
     settings_repo = SettingsRepo(db.conn)
     order_repo = OrderRepo(db.conn)
     payment_repo = PaymentRepo(db.conn)
+    package_repo = PackageRepo(db.conn)
+
+    # Приоритет реквизитов ЮKassa из БД (если заданы через админ-панель), иначе из .env
+    yk_shop_id = await settings_repo.get("yookassa_shop_id") or settings.yookassa_shop_id
+    yk_secret_key = await settings_repo.get("yookassa_secret_key") or settings.yookassa_secret_key
+    yk_return_url = await settings_repo.get("yookassa_return_url") or settings.yookassa_return_url
 
     sponsor_service = SponsorService(bot, sponsor_repo)
     yookassa_client = YooKassaClient(
-        shop_id=settings.yookassa_shop_id,
-        secret_key=settings.yookassa_secret_key,
-        default_return_url=settings.yookassa_return_url,
+        shop_id=yk_shop_id,
+        secret_key=yk_secret_key,
+        default_return_url=yk_return_url,
     )
     payment_coordinator = PaymentCoordinator(
         yookassa=yookassa_client,
@@ -94,6 +103,7 @@ async def main() -> None:
         payment_coordinator=payment_coordinator,
         admin_ids=settings.admin_ids,
         bot=bot,
+        package_repo=package_repo,
     )
     payment_coordinator.set_order_paid_callback(order_service.fulfill_order)
 
@@ -113,38 +123,39 @@ async def main() -> None:
 
     workflow_data = {
         "settings": settings,
+        "env_path": Path(".env"),
         "user_repo": user_repo,
         "sponsor_repo": sponsor_repo,
         "settings_repo": settings_repo,
         "order_repo": order_repo,
         "payment_repo": payment_repo,
+        "package_repo": package_repo,
         "sponsor_service": sponsor_service,
+        "yookassa_client": yookassa_client,
         "payment_coordinator": payment_coordinator,
         "order_service": order_service,
     }
 
-    poll_task: asyncio.Task[None] | None = None
-    if settings.yookassa_configured:
-        poll_task = asyncio.create_task(
-            _payment_polling_loop(
-                payment_coordinator,
-                interval_seconds=settings.payment_poll_interval,
-                ttl_minutes=settings.payment_ttl_minutes,
-            )
+    if not yookassa_client.is_configured:
+        logger.warning("ЮKassa не настроена — задайте ключи в .env или через /admin -> API ЮKassa.")
+
+    poll_task = asyncio.create_task(
+        _payment_polling_loop(
+            payment_coordinator,
+            interval_seconds=settings.payment_poll_interval,
+            ttl_minutes=settings.payment_ttl_minutes,
         )
-    else:
-        logger.warning("ЮKassa не настроена (YOOKASSA_SHOP_ID / YOOKASSA_SECRET_KEY пусты).")
+    )
 
     try:
         logger.info("Запуск tg_shop_bot...")
         await dp.start_polling(bot, **workflow_data)
     finally:
-        if poll_task is not None:
-            poll_task.cancel()
-            try:
-                await poll_task
-            except asyncio.CancelledError:
-                pass
+        poll_task.cancel()
+        try:
+            await poll_task
+        except asyncio.CancelledError:
+            pass
         await bot.session.close()
         await db.close()
 

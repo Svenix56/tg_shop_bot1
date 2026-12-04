@@ -108,6 +108,7 @@ async def cb_buy_stars(
 ) -> None:
     await state.clear()
     min_s, max_s, price = await order_service.get_stars_limits()
+    packages = await order_service.list_active_stars_packages()
     text = (
         "⭐ <b>Покупка Telegram Stars</b>\n\n"
         f"Текущий курс: <b>{price:.2f} ₽ / 1 ⭐</b>\n"
@@ -117,7 +118,7 @@ async def cb_buy_stars(
     if callback.message:
         await callback.message.edit_text(
             text,
-            reply_markup=build_stars_packages_kb(price),
+            reply_markup=build_stars_packages_kb(packages),
             parse_mode="HTML",
         )
     await callback.answer()
@@ -203,13 +204,13 @@ async def cb_buy_premium(
     order_service: OrderService,
 ) -> None:
     await state.clear()
-    prices = await order_service.get_premium_prices()
+    packages = await order_service.list_active_premium_packages()
     if callback.message:
         await callback.message.edit_text(
             "👑 <b>Покупка Telegram Premium</b>\n\n"
             "Оформление подарком на любой аккаунт по <code>@username</code>.\n"
             "Выберите срок подписки:",
-            reply_markup=build_premium_packages_kb(prices),
+            reply_markup=build_premium_packages_kb(packages),
             parse_mode="HTML",
         )
     await callback.answer()

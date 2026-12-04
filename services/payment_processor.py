@@ -43,6 +43,10 @@ class PaymentCoordinator:
     ) -> None:
         self._on_order_paid = callback
 
+    @property
+    def is_ready(self) -> bool:
+        return self._yookassa.is_configured
+
     async def create_topup_payment(
         self,
         user_id: int,

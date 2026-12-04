@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from aiogram import Bot, F, Router
 from aiogram.filters import BaseFilter, Command
 from aiogram.fsm.context import FSMContext
@@ -9,16 +10,29 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, Message, TelegramObject
 
 from config import Settings
-from database.repositories import OrderRepo, SettingsRepo, SponsorRepo, UserRepo
+from database.repositories import (
+    OrderRepo,
+    PackageRepo,
+    SettingsRepo,
+    SponsorRepo,
+    UserRepo,
+    rub_to_kopeks,
+)
 from keyboards.admin_kb import (
     build_admin_menu_kb,
     build_back_admin_kb,
     build_broadcast_confirm_kb,
+    build_catalog_admin_kb,
+    build_package_detail_kb,
+    build_packages_list_kb,
     build_prices_kb,
     build_sponsors_manage_kb,
+    build_yookassa_admin_kb,
 )
 from services.admin_actions import complete_manual_order, refund_manual_order, run_broadcast
+from services.env_sync import update_env_file
 from services.orders import build_manual_order_admin_kb, format_order_title
+from services.yookassa import YooKassaClient, YooKassaError
 
 
 class AdminFilter(BaseFilter):
@@ -39,18 +53,49 @@ class AdminStates(StatesGroup):
     sponsor_title = State()
     sponsor_invite = State()
     editing_price = State()
+    pkg_add_qty = State()
+    pkg_add_title = State()
+    pkg_add_price = State()
+    pkg_edit_price = State()
+    yk_shop_id = State()
+    yk_secret_key = State()
+    yk_return_url = State()
     broadcast_text = State()
     broadcast_confirm = State()
 
 
 PRICE_LABELS = {
     "star_price_rub": "Цена за 1 ⭐ (в ₽, например 1.95)",
-    "premium_3m_rub": "Цена TG Premium 3 мес. (в ₽)",
-    "premium_6m_rub": "Цена TG Premium 6 мес. (в ₽)",
-    "premium_12m_rub": "Цена TG Premium 12 мес. (в ₽)",
+    "premium_3m_rub": "Цена TG Premium 3 мес. (базовая, в ₽)",
+    "premium_6m_rub": "Цена TG Premium 6 мес. (базовая, в ₽)",
+    "premium_12m_rub": "Цена TG Premium 12 мес. (базовая, в ₽)",
     "min_stars": "Минимальное количество Stars (целое число)",
     "max_stars": "Максимальное количество Stars (целое число)",
 }
+
+
+def _mask_secret(value: str) -> str:
+    if not value:
+        return "не задан"
+    if len(value) <= 8:
+        return "***"
+    return f"{value[:4]}***{value[-4:]}"
+
+
+async def _yookassa_status_text(
+    yookassa_client: YooKassaClient,
+    settings_repo: SettingsRepo,
+) -> str:
+    secret_db = await settings_repo.get("yookassa_secret_key", "") or ""
+    status = "✅ Настроена" if yookassa_client.is_configured else "⛔ Не настроена"
+    return (
+        "💳 <b>Настройки API ЮKassa</b>\n\n"
+        f"Статус: <b>{status}</b>\n"
+        f"Shop ID: <code>{yookassa_client.shop_id or 'не задан'}</code>\n"
+        f"Secret Key: <code>{_mask_secret(secret_db)}</code>\n"
+        f"Return URL: <code>{yookassa_client.default_return_url}</code>\n\n"
+        "После сохранения ключи сразу применяются в работе и записываются в <code>.env</code>."
+    )
 
 
 @router.message(Command("admin"))
@@ -73,6 +118,9 @@ async def cb_admin_menu(callback: CallbackQuery, state: FSMContext) -> None:
             parse_mode="HTML",
         )
     await callback.answer()
+
+
+# --- ТГК спонсоры ---
 
 
 @router.callback_query(F.data == "admin:sponsors")
@@ -172,12 +220,249 @@ async def msg_sponsor_invite(
     )
 
 
+# --- Товары (пакеты Stars / Premium) и цены ---
+
+
+@router.callback_query(F.data == "admin:catalog")
+async def cb_admin_catalog(callback: CallbackQuery) -> None:
+    if callback.message:
+        await callback.message.edit_text(
+            "📦 <b>Товары и цены</b>\n\n"
+            "Выберите раздел каталога или настройку курса:",
+            reply_markup=build_catalog_admin_kb(),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin:pkg_list:"))
+async def cb_admin_pkg_list(callback: CallbackQuery, package_repo: PackageRepo) -> None:
+    assert callback.data is not None
+    product_type = callback.data.split(":")[-1]
+    packages = await package_repo.list_packages(product_type=product_type, only_active=False)
+    title = "⭐ Пакеты TG Stars" if product_type == "stars" else "👑 Пакеты TG Premium"
+    if callback.message:
+        await callback.message.edit_text(
+            f"<b>{title}</b>\n\nВыберите пакет для редактирования или добавьте новый:",
+            reply_markup=build_packages_list_kb(product_type, packages),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin:pkg_view:"))
+async def cb_admin_pkg_view(callback: CallbackQuery, package_repo: PackageRepo) -> None:
+    assert callback.data is not None
+    pkg_id = int(callback.data.split(":")[-1])
+    pkg = await package_repo.get_package(pkg_id)
+    if pkg is None:
+        await callback.answer("Пакет не найден", show_alert=True)
+        return
+    price_str = f"{pkg.price_rub:.2f} ₽" if pkg.price_rub is not None else "по курсу Stars"
+    status_str = "✅ Активен" if pkg.is_active else "⛔ Скрыт"
+    unit = "⭐" if pkg.product_type == "stars" else "мес."
+    if callback.message:
+        await callback.message.edit_text(
+            f"📦 <b>Пакет: {pkg.title}</b>\n\n"
+            f"Количество: <b>{pkg.quantity} {unit}</b>\n"
+            f"Цена: <b>{price_str}</b>\n"
+            f"Статус: <b>{status_str}</b>",
+            reply_markup=build_package_detail_kb(pkg),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("admin:pkg_toggle:"))
+async def cb_admin_pkg_toggle(callback: CallbackQuery, package_repo: PackageRepo) -> None:
+    assert callback.data is not None
+    pkg_id = int(callback.data.split(":")[-1])
+    pkg = await package_repo.toggle_package(pkg_id)
+    if pkg is None:
+        await callback.answer("Пакет не найден", show_alert=True)
+        return
+    await callback.answer("Статус обновлён")
+    if callback.message:
+        await callback.message.edit_reply_markup(reply_markup=build_package_detail_kb(pkg))
+
+
+@router.callback_query(F.data.startswith("admin:pkg_del:"))
+async def cb_admin_pkg_del(callback: CallbackQuery, package_repo: PackageRepo) -> None:
+    assert callback.data is not None
+    pkg_id = int(callback.data.split(":")[-1])
+    pkg = await package_repo.get_package(pkg_id)
+    if pkg is None:
+        await callback.answer("Пакет не найден", show_alert=True)
+        return
+    product_type = pkg.product_type
+    await package_repo.delete_package(pkg_id)
+    packages = await package_repo.list_packages(product_type=product_type, only_active=False)
+    await callback.answer("Пакет удалён")
+    if callback.message:
+        await callback.message.edit_text(
+            "Пакет удалён. Обновлённый список:",
+            reply_markup=build_packages_list_kb(product_type, packages),
+        )
+
+
+@router.callback_query(F.data.startswith("admin:pkg_price:"))
+async def cb_admin_pkg_price(
+    callback: CallbackQuery,
+    state: FSMContext,
+    package_repo: PackageRepo,
+) -> None:
+    assert callback.data is not None
+    pkg_id = int(callback.data.split(":")[-1])
+    pkg = await package_repo.get_package(pkg_id)
+    if pkg is None:
+        await callback.answer("Пакет не найден", show_alert=True)
+        return
+    await state.update_data(edit_pkg_id=pkg.id)
+    await state.set_state(AdminStates.pkg_edit_price)
+    hint = " (или введите <code>0</code> для расчёта по курсу)" if pkg.product_type == "stars" else ""
+    if callback.message:
+        await callback.message.edit_text(
+            f"✏️ Введите новую цену в ₽ для <b>{pkg.title}</b>{hint}:",
+            reply_markup=build_back_admin_kb(),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.message(AdminStates.pkg_edit_price)
+async def msg_admin_pkg_edit_price(
+    message: Message,
+    state: FSMContext,
+    package_repo: PackageRepo,
+) -> None:
+    data = await state.get_data()
+    pkg_id = int(data["edit_pkg_id"])
+    pkg = await package_repo.get_package(pkg_id)
+    if pkg is None:
+        await state.clear()
+        await message.answer("Пакет не найден.")
+        return
+
+    raw = (message.text or "").replace(",", ".").strip()
+    try:
+        val = float(raw)
+    except ValueError:
+        await message.answer("Введите корректное число, например `199` или `0`.")
+        return
+
+    if val == 0 and pkg.product_type == "stars":
+        price_kopeks: int | None = None
+    elif val > 0:
+        price_kopeks = rub_to_kopeks(val)
+    else:
+        await message.answer("Цена должна быть больше 0.")
+        return
+
+    updated = await package_repo.update_price(pkg_id, price_kopeks)
+    await state.clear()
+    assert updated is not None
+    await message.answer(
+        f"✅ Цена для <b>{updated.title}</b> обновлена!",
+        reply_markup=build_package_detail_kb(updated),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data.startswith("admin:pkg_add:"))
+async def cb_admin_pkg_add(callback: CallbackQuery, state: FSMContext) -> None:
+    assert callback.data is not None
+    product_type = callback.data.split(":")[-1]
+    await state.update_data(add_pkg_type=product_type)
+    await state.set_state(AdminStates.pkg_add_qty)
+    prompt = (
+        "Введите количество Stars (целое число, например `2500`):"
+        if product_type == "stars"
+        else "Введите срок TG Premium в месяцах (целое число, например `1` или `24`):"
+    )
+    if callback.message:
+        await callback.message.edit_text(
+            f"➕ <b>Добавление пакета (шаг 1/3)</b>\n\n{prompt}",
+            reply_markup=build_back_admin_kb(),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.message(AdminStates.pkg_add_qty)
+async def msg_admin_pkg_add_qty(message: Message, state: FSMContext) -> None:
+    raw = (message.text or "").strip()
+    if not raw.isdigit() or int(raw) <= 0:
+        await message.answer("Введите положительное целое число.")
+        return
+    await state.update_data(add_pkg_qty=int(raw))
+    await state.set_state(AdminStates.pkg_add_title)
+    await message.answer(
+        "Шаг 2/3: Введите название кнопки (например `2500 ⭐ (выгодно)`) "
+        "или отправьте `-` для стандартного названия:"
+    )
+
+
+@router.message(AdminStates.pkg_add_title)
+async def msg_admin_pkg_add_title(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    qty = int(data["add_pkg_qty"])
+    p_type = str(data["add_pkg_type"])
+    raw = (message.text or "").strip()
+    if not raw or raw == "-":
+        title = f"{qty} ⭐" if p_type == "stars" else f"{qty} мес."
+    else:
+        title = raw
+    await state.update_data(add_pkg_title=title)
+    await state.set_state(AdminStates.pkg_add_price)
+    if p_type == "stars":
+        await message.answer(
+            "Шаг 3/3: Введите фиксированную цену в ₽ или `0` для автоматического расчёта по курсу:"
+        )
+    else:
+        await message.answer("Шаг 3/3: Введите цену пакета в ₽ (например `499`):")
+
+
+@router.message(AdminStates.pkg_add_price)
+async def msg_admin_pkg_add_price(
+    message: Message,
+    state: FSMContext,
+    package_repo: PackageRepo,
+) -> None:
+    data = await state.get_data()
+    p_type = str(data["add_pkg_type"])
+    qty = int(data["add_pkg_qty"])
+    title = str(data["add_pkg_title"])
+    raw = (message.text or "").replace(",", ".").strip()
+    try:
+        val = float(raw)
+    except ValueError:
+        await message.answer("Введите число, например `499` или `0`.")
+        return
+
+    if val == 0 and p_type == "stars":
+        price_kopeks: int | None = None
+    elif val > 0:
+        price_kopeks = rub_to_kopeks(val)
+    else:
+        await message.answer("Цена должна быть больше 0.")
+        return
+
+    await package_repo.upsert_package(p_type, title, qty, price_kopeks)
+    await state.clear()
+    packages = await package_repo.list_packages(product_type=p_type, only_active=False)
+    await message.answer(
+        f"✅ Пакет <b>{title}</b> добавлен!",
+        reply_markup=build_packages_list_kb(p_type, packages),
+        parse_mode="HTML",
+    )
+
+
 @router.callback_query(F.data == "admin:prices")
 async def cb_admin_prices(callback: CallbackQuery, settings_repo: SettingsRepo) -> None:
     prices = await settings_repo.get_all()
     if callback.message:
         await callback.message.edit_text(
-            "💰 <b>Цены и лимиты</b>\n\nНажмите на параметр, чтобы изменить его:",
+            "⚙️ <b>Курс Stars и базовые цены</b>\n\nНажмите на параметр, чтобы изменить его:",
             reply_markup=build_prices_kb(prices),
             parse_mode="HTML",
         )
@@ -233,6 +518,153 @@ async def msg_admin_save_price(
         "✅ Настройка обновлена!",
         reply_markup=build_prices_kb(prices),
     )
+
+
+# --- API ЮKassa ---
+
+
+@router.callback_query(F.data == "admin:yookassa")
+async def cb_admin_yookassa(
+    callback: CallbackQuery,
+    yookassa_client: YooKassaClient,
+    settings_repo: SettingsRepo,
+) -> None:
+    text = await _yookassa_status_text(yookassa_client, settings_repo)
+    if callback.message:
+        await callback.message.edit_text(
+            text,
+            reply_markup=build_yookassa_admin_kb(),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "admin:yk_set_keys")
+async def cb_admin_yk_set_keys(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(AdminStates.yk_shop_id)
+    if callback.message:
+        await callback.message.edit_text(
+            "🔑 <b>Настройка ЮKassa (шаг 1/2)</b>\n\n"
+            "Отправьте ваш <code>Shop ID</code> из личного кабинета ЮKassa:",
+            reply_markup=build_back_admin_kb(),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.message(AdminStates.yk_shop_id)
+async def msg_admin_yk_shop_id(message: Message, state: FSMContext) -> None:
+    shop_id = (message.text or "").strip()
+    if not shop_id:
+        await message.answer("Shop ID не должен быть пустым.")
+        return
+    await state.update_data(yk_shop_id=shop_id)
+    await state.set_state(AdminStates.yk_secret_key)
+    await message.answer(
+        "Шаг 2/2: Отправьте <code>Secret Key</code> (сообщение с ключом будет сразу удалено из чата):",
+        parse_mode="HTML",
+    )
+
+
+@router.message(AdminStates.yk_secret_key)
+async def msg_admin_yk_secret_key(
+    message: Message,
+    state: FSMContext,
+    yookassa_client: YooKassaClient,
+    settings_repo: SettingsRepo,
+    env_path: Path,
+) -> None:
+    secret_key = (message.text or "").strip()
+    try:
+        await message.delete()
+    except Exception:
+        pass
+
+    if not secret_key:
+        await message.answer("Secret Key не должен быть пустым.")
+        return
+
+    data = await state.get_data()
+    shop_id = str(data["yk_shop_id"])
+    await state.clear()
+
+    await settings_repo.set("yookassa_shop_id", shop_id)
+    await settings_repo.set("yookassa_secret_key", secret_key)
+    yookassa_client.update_credentials(shop_id=shop_id, secret_key=secret_key)
+    update_env_file(
+        env_path,
+        {"YOOKASSA_SHOP_ID": shop_id, "YOOKASSA_SECRET_KEY": secret_key},
+    )
+
+    text = await _yookassa_status_text(yookassa_client, settings_repo)
+    await message.answer(
+        f"✅ Ключи ЮKassa сохранены в БД и <code>.env</code>!\n\n{text}",
+        reply_markup=build_yookassa_admin_kb(),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == "admin:yk_set_url")
+async def cb_admin_yk_set_url(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(AdminStates.yk_return_url)
+    if callback.message:
+        await callback.message.edit_text(
+            "🔗 Отправьте новый <code>Return URL</code> (куда вернётся пользователь после оплаты картой, например <code>https://t.me/your_bot</code>):",
+            reply_markup=build_back_admin_kb(),
+            parse_mode="HTML",
+        )
+    await callback.answer()
+
+
+@router.message(AdminStates.yk_return_url)
+async def msg_admin_yk_return_url(
+    message: Message,
+    state: FSMContext,
+    yookassa_client: YooKassaClient,
+    settings_repo: SettingsRepo,
+    env_path: Path,
+) -> None:
+    url = (message.text or "").strip()
+    if not (url.startswith("https://") or url.startswith("http://")):
+        await message.answer("URL должен начинаться с `https://` или `http://`.")
+        return
+
+    await state.clear()
+    await settings_repo.set("yookassa_return_url", url)
+    yookassa_client.update_credentials(
+        shop_id=yookassa_client.shop_id,
+        secret_key=await settings_repo.get("yookassa_secret_key", "") or "",
+        return_url=url,
+    )
+    update_env_file(env_path, {"YOOKASSA_RETURN_URL": url})
+    text = await _yookassa_status_text(yookassa_client, settings_repo)
+    await message.answer(
+        f"✅ Return URL обновлён!\n\n{text}",
+        reply_markup=build_yookassa_admin_kb(),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == "admin:yk_test")
+async def cb_admin_yk_test(
+    callback: CallbackQuery,
+    yookassa_client: YooKassaClient,
+) -> None:
+    try:
+        info = await yookassa_client.check_connection()
+    except YooKassaError as exc:
+        await callback.answer(f"❌ Ошибка: {exc}", show_alert=True)
+        return
+    account_id = info.get("account_id", yookassa_client.shop_id)
+    status = info.get("status", "ok")
+    methods = ", ".join(info.get("payment_methods", [])) or "уточняйте в ЛК"
+    await callback.answer(
+        f"✅ Подключение успешно!\nShop: {account_id}\nСтатус: {status}\nМетоды: {methods}",
+        show_alert=True,
+    )
+
+
+# --- Ручные заказы, статистика, рассылка ---
 
 
 @router.callback_query(F.data == "admin:manual_orders")
