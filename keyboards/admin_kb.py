@@ -1,4 +1,4 @@
-"""Клавиатуры для админ-панели."""
+"""Клавиатуры для админ-панели с поддержкой стилей Bot API."""
 
 from __future__ import annotations
 
@@ -11,11 +11,23 @@ from database.repositories import CatalogPackage, SponsorChannel
 def build_admin_menu_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="📢 ТГК спонсоры", callback_data="admin:sponsors"),
-        InlineKeyboardButton(text="📦 Товары и цены", callback_data="admin:catalog"),
+        InlineKeyboardButton(
+            text="📢 ТГК спонсоры",
+            callback_data="admin:sponsors",
+            style="primary",
+        ),
+        InlineKeyboardButton(
+            text="📦 Товары и цены",
+            callback_data="admin:catalog",
+            style="primary",
+        ),
     )
     builder.row(
-        InlineKeyboardButton(text="💳 API ЮKassa", callback_data="admin:yookassa"),
+        InlineKeyboardButton(
+            text="💳 API ЮKassa",
+            callback_data="admin:yookassa",
+            style="success",
+        ),
         InlineKeyboardButton(text="🕒 Ручные заказы", callback_data="admin:manual_orders"),
     )
     builder.row(
@@ -38,9 +50,16 @@ def build_sponsors_manage_kb(channels: list[SponsorChannel]) -> InlineKeyboardMa
             InlineKeyboardButton(
                 text="🗑",
                 callback_data=f"admin:sponsor_del:{ch.id}",
+                style="danger",
             ),
         )
-    builder.row(InlineKeyboardButton(text="➕ Добавить канал", callback_data="admin:sponsor_add"))
+    builder.row(
+        InlineKeyboardButton(
+            text="➕ Добавить канал",
+            callback_data="admin:sponsor_add",
+            style="primary",
+        )
+    )
     builder.row(InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin:menu"))
     return builder.as_markup()
 
@@ -48,10 +67,24 @@ def build_sponsors_manage_kb(channels: list[SponsorChannel]) -> InlineKeyboardMa
 def build_catalog_admin_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="⭐ Пакеты Stars", callback_data="admin:pkg_list:stars"),
-        InlineKeyboardButton(text="👑 Пакеты Premium", callback_data="admin:pkg_list:premium"),
+        InlineKeyboardButton(
+            text="⭐ Пакеты Stars",
+            callback_data="admin:pkg_list:stars",
+            style="primary",
+        ),
+        InlineKeyboardButton(
+            text="👑 Пакеты Premium",
+            callback_data="admin:pkg_list:premium",
+            style="primary",
+        ),
     )
-    builder.row(InlineKeyboardButton(text="⚙️ Курс Stars и лимиты", callback_data="admin:prices"))
+    builder.row(
+        InlineKeyboardButton(
+            text="⚙️ Курс Stars и лимиты",
+            callback_data="admin:prices",
+            style="success",
+        )
+    )
     builder.row(InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin:menu"))
     return builder.as_markup()
 
@@ -74,6 +107,7 @@ def build_packages_list_kb(
         InlineKeyboardButton(
             text="➕ Добавить пакет",
             callback_data=f"admin:pkg_add:{product_type}",
+            style="primary",
         )
     )
     builder.row(InlineKeyboardButton(text="🔙 Назад к товарам", callback_data="admin:catalog"))
@@ -84,11 +118,19 @@ def build_package_detail_kb(pkg: CatalogPackage) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     toggle_label = "⛔ Скрыть" if pkg.is_active else "✅ Включить"
     builder.row(
-        InlineKeyboardButton(text="✏️ Изменить цену", callback_data=f"admin:pkg_price:{pkg.id}"),
+        InlineKeyboardButton(
+            text="✏️ Изменить цену",
+            callback_data=f"admin:pkg_price:{pkg.id}",
+            style="primary",
+        ),
         InlineKeyboardButton(text=toggle_label, callback_data=f"admin:pkg_toggle:{pkg.id}"),
     )
     builder.row(
-        InlineKeyboardButton(text="🗑 Удалить пакет", callback_data=f"admin:pkg_del:{pkg.id}"),
+        InlineKeyboardButton(
+            text="🗑 Удалить пакет",
+            callback_data=f"admin:pkg_del:{pkg.id}",
+            style="danger",
+        ),
         InlineKeyboardButton(text="🔙 К списку", callback_data=f"admin:pkg_list:{pkg.product_type}"),
     )
     return builder.as_markup()
@@ -113,11 +155,19 @@ def build_prices_kb(prices: dict[str, str]) -> InlineKeyboardMarkup:
 def build_yookassa_admin_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="🔑 Ввести Shop ID и Secret Key", callback_data="admin:yk_set_keys")
+        InlineKeyboardButton(
+            text="🔑 Ввести Shop ID и Secret Key",
+            callback_data="admin:yk_set_keys",
+            style="primary",
+        )
     )
     builder.row(
         InlineKeyboardButton(text="🔗 Изменить Return URL", callback_data="admin:yk_set_url"),
-        InlineKeyboardButton(text="🧪 Проверить ЮKassa", callback_data="admin:yk_test"),
+        InlineKeyboardButton(
+            text="🧪 Проверить ЮKassa",
+            callback_data="admin:yk_test",
+            style="success",
+        ),
     )
     builder.row(InlineKeyboardButton(text="🔙 Назад в админку", callback_data="admin:menu"))
     return builder.as_markup()
@@ -126,8 +176,16 @@ def build_yookassa_admin_kb() -> InlineKeyboardMarkup:
 def build_broadcast_confirm_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="🚀 Отправить всем", callback_data="admin:broadcast_send"),
-        InlineKeyboardButton(text="❌ Отмена", callback_data="admin:menu"),
+        InlineKeyboardButton(
+            text="🚀 Отправить всем",
+            callback_data="admin:broadcast_send",
+            style="success",
+        ),
+        InlineKeyboardButton(
+            text="❌ Отмена",
+            callback_data="admin:menu",
+            style="danger",
+        ),
     )
     return builder.as_markup()
 

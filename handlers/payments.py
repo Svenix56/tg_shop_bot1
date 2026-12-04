@@ -9,6 +9,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from database.repositories import Payment
 from keyboards.user_kb import (
+    BTN_TOPUP,
     build_back_to_menu_kb,
     build_invoice_kb,
     build_payment_methods_kb,
@@ -35,8 +36,8 @@ async def send_payment_invoice(
     method_label = "СБП (ЮKassa)" if payment.method == "sbp" else "Банковская карта (ЮKassa)"
     caption = (
         f"🧾 <b>{title}</b>\n\n"
-        f"Сумма: <b>{payment.amount_rub:.2f} ₽</b>\n"
-        f"Способ: <b>{method_label}</b>\n\n"
+        f"<blockquote>Сумма: <b>{payment.amount_rub:.2f} ₽</b>\n"
+        f"Способ: <b>{method_label}</b></blockquote>\n\n"
         "После оплаты нажмите <b>«🔄 Проверить оплату»</b> "
         "(бот также проверяет статус автоматически)."
     )
@@ -52,6 +53,18 @@ async def send_payment_invoice(
         return
 
     await target_message.answer(caption, reply_markup=kb, parse_mode="HTML")
+
+
+@router.message(F.text == BTN_TOPUP)
+async def msg_topup_start(message: Message, state: FSMContext) -> None:
+    await state.clear()
+    await message.answer(
+        "💳 <b>Пополнение баланса</b>\n\n"
+        "<blockquote>Оплата через <b>ЮKassa</b> (СБП по QR или банковская карта).</blockquote>\n\n"
+        "Выберите сумму или введите свою:",
+        reply_markup=build_topup_amounts_kb(),
+        parse_mode="HTML",
+    )
 
 
 @router.callback_query(F.data == "topup:start")

@@ -18,6 +18,7 @@ from database.repositories import (
     UserRepo,
     rub_to_kopeks,
 )
+from keyboards.user_kb import BTN_ADMIN
 from keyboards.admin_kb import (
     build_admin_menu_kb,
     build_back_admin_kb,
@@ -99,6 +100,7 @@ async def _yookassa_status_text(
 
 
 @router.message(Command("admin"))
+@router.message(F.text == BTN_ADMIN)
 async def cmd_admin(message: Message, state: FSMContext) -> None:
     await state.clear()
     await message.answer(
