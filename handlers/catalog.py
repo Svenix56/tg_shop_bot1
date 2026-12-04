@@ -11,6 +11,8 @@ from aiogram.types import CallbackQuery, Message
 from database.repositories import UserRepo
 from handlers.payments import send_payment_invoice
 from keyboards.user_kb import (
+    BTN_PREMIUM,
+    BTN_STARS,
     build_back_to_menu_kb,
     build_payment_methods_kb,
     build_premium_packages_kb,
@@ -87,10 +89,10 @@ async def _show_checkout(
     await state.set_state(CatalogStates.choosing_payment)
     text = (
         "🧾 <b>Подтверждение заказа</b>\n\n"
-        f"Товар: <b>{title}</b>\n"
+        f"<blockquote>Товар: <b>{title}</b>\n"
         f"Получатель: <code>{recipient}</code>\n"
         f"К оплате: <b>{amount_rub:.2f} ₽</b>\n"
-        f"Ваш баланс: <b>{balance:.2f} ₽</b>\n\n"
+        f"Ваш баланс: <b>{balance:.2f} ₽</b></blockquote>\n\n"
         "Выберите способ оплаты:"
     )
     kb = build_payment_methods_kb("order_pay", include_balance=True, balance_rub=balance)
@@ -98,6 +100,24 @@ async def _show_checkout(
         await target.edit_text(text, reply_markup=kb, parse_mode="HTML")
     else:
         await target.answer(text, reply_markup=kb, parse_mode="HTML")
+
+
+@router.message(F.text == BTN_STARS)
+async def msg_buy_stars(
+    message: Message,
+    state: FSMContext,
+    order_service: OrderService,
+) -> None:
+    await state.clear()
+    min_s, max_s, price = await order_service.get_stars_limits()
+    packages = await order_service.list_active_stars_packages()
+    text = (
+        "⭐ <b>Покупка Telegram Stars</b>\n\n"
+        f"<blockquote>Курс: <b>{price:.2f} ₽ / 1 ⭐</b>\n"
+        f"Лимит: от <b>{min_s}</b> до <b>{max_s}</b> ⭐</blockquote>\n\n"
+        "Выберите пакет или укажите своё количество:"
+    )
+    await message.answer(text, reply_markup=build_stars_packages_kb(packages), parse_mode="HTML")
 
 
 @router.callback_query(F.data == "buy:stars")
@@ -194,6 +214,23 @@ async def msg_stars_custom_qty(
         price,
         message.from_user.username,
         edit=False,
+    )
+
+
+@router.message(F.text == BTN_PREMIUM)
+async def msg_buy_premium(
+    message: Message,
+    state: FSMContext,
+    order_service: OrderService,
+) -> None:
+    await state.clear()
+    packages = await order_service.list_active_premium_packages()
+    await message.answer(
+        "👑 <b>Покупка Telegram Premium</b>\n\n"
+        "<blockquote>Оформление подарком на любой аккаунт по <code>@username</code>.</blockquote>\n\n"
+        "Выберите срок подписки:",
+        reply_markup=build_premium_packages_kb(packages),
+        parse_mode="HTML",
     )
 
 

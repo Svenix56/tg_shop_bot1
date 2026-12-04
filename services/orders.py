@@ -35,10 +35,15 @@ class InvalidOrderParamsError(ValueError):
 def build_manual_order_admin_kb(order_id: int) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="✅ Выдано", callback_data=f"admin:order_done:{order_id}"),
+        InlineKeyboardButton(
+            text="✅ Выдано",
+            callback_data=f"admin:order_done:{order_id}",
+            style="success",
+        ),
         InlineKeyboardButton(
             text="↩️ Отмена + возврат",
             callback_data=f"admin:order_refund:{order_id}",
+            style="danger",
         ),
     )
     return builder.as_markup()
