@@ -62,7 +62,11 @@ def build_topup_amounts_kb() -> InlineKeyboardMarkup:
     return builder.as_markup()
 
 
-def build_payment_methods_kb(prefix: str, include_balance: bool = False, balance_rub: float = 0.0) -> InlineKeyboardMarkup:
+def build_payment_methods_kb(
+    prefix: str,
+    include_balance: bool = False,
+    balance_rub: float = 0.0,
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if include_balance:
         builder.row(
@@ -97,4 +101,53 @@ def build_profile_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text="💳 Пополнить баланс", callback_data="topup:start"))
     builder.row(InlineKeyboardButton(text="🏠 В главное меню", callback_data="main_menu"))
+    return builder.as_markup()
+
+
+def build_stars_packages_kb(price_per_star: float) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    packages = [50, 100, 250, 500, 1000]
+    row_buttons = []
+    for qty in packages:
+        rub = round(qty * price_per_star, 2)
+        row_buttons.append(
+            InlineKeyboardButton(
+                text=f"{qty} ⭐ ({rub:.0f} ₽)",
+                callback_data=f"stars:qty:{qty}",
+            )
+        )
+        if len(row_buttons) == 2:
+            builder.row(*row_buttons)
+            row_buttons = []
+    if row_buttons:
+        builder.row(*row_buttons)
+    builder.row(InlineKeyboardButton(text="✏️ Своё количество", callback_data="stars:custom"))
+    builder.row(InlineKeyboardButton(text="🏠 В главное меню", callback_data="main_menu"))
+    return builder.as_markup()
+
+
+def build_premium_packages_kb(prices: dict[int, float]) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    for months in (3, 6, 12):
+        price = prices[months]
+        builder.row(
+            InlineKeyboardButton(
+                text=f"👑 {months} мес. — {price:.2f} ₽",
+                callback_data=f"premium:months:{months}",
+            )
+        )
+    builder.row(InlineKeyboardButton(text="🏠 В главное меню", callback_data="main_menu"))
+    return builder.as_markup()
+
+
+def build_recipient_kb(own_username: str | None) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if own_username:
+        builder.row(
+            InlineKeyboardButton(
+                text=f"🙋 Себе (@{own_username})",
+                callback_data="catalog:self_recipient",
+            )
+        )
+    builder.row(InlineKeyboardButton(text="🏠 Отмена", callback_data="main_menu"))
     return builder.as_markup()
