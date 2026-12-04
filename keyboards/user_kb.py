@@ -44,3 +44,57 @@ def build_back_to_menu_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text="🏠 В главное меню", callback_data="main_menu"))
     return builder.as_markup()
+
+
+def build_topup_amounts_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="100 ₽", callback_data="topup:amount:100"),
+        InlineKeyboardButton(text="300 ₽", callback_data="topup:amount:300"),
+        InlineKeyboardButton(text="500 ₽", callback_data="topup:amount:500"),
+    )
+    builder.row(
+        InlineKeyboardButton(text="1000 ₽", callback_data="topup:amount:1000"),
+        InlineKeyboardButton(text="2500 ₽", callback_data="topup:amount:2500"),
+        InlineKeyboardButton(text="✏️ Своя сумма", callback_data="topup:custom"),
+    )
+    builder.row(InlineKeyboardButton(text="🏠 В главное меню", callback_data="main_menu"))
+    return builder.as_markup()
+
+
+def build_payment_methods_kb(prefix: str, include_balance: bool = False, balance_rub: float = 0.0) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if include_balance:
+        builder.row(
+            InlineKeyboardButton(
+                text=f"💰 С баланса ({balance_rub:.2f} ₽)",
+                callback_data=f"{prefix}:balance",
+            )
+        )
+    builder.row(
+        InlineKeyboardButton(text="📱 СБП (ЮKassa)", callback_data=f"{prefix}:sbp"),
+        InlineKeyboardButton(text="💳 Карта (ЮKassa)", callback_data=f"{prefix}:bank_card"),
+    )
+    builder.row(InlineKeyboardButton(text="🏠 Отмена", callback_data="main_menu"))
+    return builder.as_markup()
+
+
+def build_invoice_kb(payment_id: int, pay_url: str | None) -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    if pay_url:
+        builder.row(InlineKeyboardButton(text="🔗 Перейти к оплате", url=pay_url))
+    builder.row(
+        InlineKeyboardButton(
+            text="🔄 Проверить оплату",
+            callback_data=f"pay:check:{payment_id}",
+        )
+    )
+    builder.row(InlineKeyboardButton(text="🏠 В главное меню", callback_data="main_menu"))
+    return builder.as_markup()
+
+
+def build_profile_kb() -> InlineKeyboardMarkup:
+    builder = InlineKeyboardBuilder()
+    builder.row(InlineKeyboardButton(text="💳 Пополнить баланс", callback_data="topup:start"))
+    builder.row(InlineKeyboardButton(text="🏠 В главное меню", callback_data="main_menu"))
+    return builder.as_markup()
